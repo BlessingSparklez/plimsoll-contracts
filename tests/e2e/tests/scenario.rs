@@ -12,12 +12,6 @@
 //! stellar contract build
 //! cargo test -p plimsoll-e2e
 //! ```
-//!
-//! The imported vault client takes eight constructor arguments, which trips
-//! clippy's argument-count lint in the generated code.
-#![allow(clippy::too_many_arguments)]
-
-#![allow(clippy::too_many_arguments)]
 
 use soroban_sdk::{
     testutils::{Address as _, Ledger as _},
@@ -38,7 +32,6 @@ mod ledger {
 // The generated vault client mirrors the 8-argument constructor.
 #[allow(clippy::too_many_arguments)]
 mod vault {
-    #![allow(clippy::too_many_arguments)]
     soroban_sdk::contractimport!(file = "../../target/wasm32v1-none/release/covered_vault.wasm");
 }
 
@@ -105,18 +98,17 @@ fn deposit_gated_on_fresh_coverage_and_withdraw_never_blocked() {
     let token = TokenClient::new(&env, &sac);
 
     let vault_admin = Address::generate(&env);
-    let vault_approver = Address::generate(&env);
     let vault_id = env.register(
         vault::WASM,
         (
-            vault_admin.clone(),
+            admin.clone(),
             ledger_id.clone(),
             sac.clone(),
             MIN_BPS,
             MAX_AGE,
             vault::Tier::IssuerSigned,
             vault_admin.clone(),
-            i128::MAX,
+            1_000 * UNIT,
         ),
     );
     let vault = vault::Client::new(&env, &vault_id);
@@ -221,10 +213,7 @@ fn deposit_gated_on_fresh_coverage_and_withdraw_never_blocked() {
     assert_eq!(coverage.reserves, 1_020 * UNIT);
     assert_eq!(coverage.tier, ledger::Tier::IssuerSigned);
     assert_eq!(coverage.report_as_of, T0);
-    assert!(matches!(
-        ledger.is_covered(&sac, &MIN_BPS, &MAX_AGE, &ledger::Tier::IssuerSigned),
-        ledger::CoverageStatus::Covered(_)
-    ));
+    assert!(ledger.is_covered(&sac, &MIN_BPS, &MAX_AGE, &ledger::Tier::IssuerSigned));
     // The vault's policy demands no more than the issuer tier, so an auditor
     // requirement is a different question with a different answer.
     assert!(!ledger.is_covered(&sac, &MIN_BPS, &MAX_AGE, &ledger::Tier::AuditorSigned));
@@ -317,8 +306,7 @@ fn upgrade_preserves_all_existing_storage_values() {
     let sac = handle.address();
     let issuer = handle.issuer().address();
 
-    let vault_admin = Address::generate(&env);
-    let vault_approver = Address::generate(&env);
+    let approver = Address::generate(&env);
     let vault_id = env.register(
         vault::WASM,
         (
@@ -328,8 +316,8 @@ fn upgrade_preserves_all_existing_storage_values() {
             MIN_BPS,
             MAX_AGE,
             vault::Tier::IssuerSigned,
-            admin.clone(),
-            i128::MAX,
+            approver.clone(),
+            1_000 * UNIT,
         ),
     );
     let vault = vault::Client::new(&env, &vault_id);
@@ -434,10 +422,7 @@ fn upgrade_preserves_all_existing_storage_values() {
         ledger.coverage(&sac, &ledger::Tier::Transcribed),
         Some(coverage_before)
     );
-    assert!(matches!(
-        ledger.is_covered(&sac, &MIN_BPS, &MAX_AGE, &ledger::Tier::IssuerSigned),
-        ledger::CoverageStatus::Covered(_)
-    ));
+    assert!(ledger.is_covered(&sac, &MIN_BPS, &MAX_AGE, &ledger::Tier::IssuerSigned));
 
     // Vault storage and interactions remain intact after ledger upgrade.
     assert_eq!(vault.config(), vault_cfg_before);

@@ -6,7 +6,7 @@ use super::*;
 use coverage_ledger::{
     CoverageLedger, CoverageLedgerClient as LedgerClient, MAX_SUPPLY_LEDGER_AGE,
 };
-use plimsoll_types::{CoverageStatus, CoveredInfo, Role, PERSISTENT_EXTEND_TO};
+use plimsoll_types::{Role, PERSISTENT_EXTEND_TO};
 use reporter_registry::{ReporterRegistry, ReporterRegistryClient};
 use soroban_sdk::{
     testutils::{storage::Persistent as _, Address as _, Ledger as _},
@@ -278,11 +278,9 @@ fn weaker_tier_does_not_count() {
     f.supply(1_000 * UNIT);
     f.reserve(&f.transcriber, 1_000 * UNIT, f.now());
     assert!(!f.gate.is_open());
-    assert_eq!(
-        f.ledger
-            .is_covered(&f.sac, &10_000, &DAY, &Tier::Transcribed),
-        CoverageStatus::Covered(CoveredInfo { bps: 10_000 })
-    );
+    assert!(f
+        .ledger
+        .is_covered(&f.sac, &10_000, &DAY, &Tier::Transcribed));
 }
 
 #[test]
@@ -340,4 +338,22 @@ fn archived_report_is_restored_and_judged_by_its_age() {
     assert!(!f
         .ledger
         .is_covered(&f.sac, &10_000, &(89 * DAY), &Tier::IssuerSigned));
+}
+
+// ---- the guide ------------------------------------------------------------
+
+/// docs/INTEGRATING.md quotes this crate's lib.rs. Keep them identical, so the
+/// example a reader copies is one that compiles and passes these tests.
+#[test]
+fn guide_quotes_this_example_verbatim() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let guide = std::fs::read_to_string(root.join("../../docs/INTEGRATING.md"))
+        .expect("docs/INTEGRATING.md exists");
+    let source = std::fs::read_to_string(root.join("src/lib.rs")).expect("src/lib.rs exists");
+    let fenced = std::format!("```rust\n{source}```");
+    assert!(
+        guide.contains(&fenced),
+        "docs/INTEGRATING.md no longer quotes examples/coverage-gate/src/lib.rs \
+         verbatim. Paste the current file into the guide's example block."
+    );
 }
