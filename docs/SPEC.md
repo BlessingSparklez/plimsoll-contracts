@@ -685,6 +685,7 @@ Records what was said, and answers coverage questions.
 | `Registry` | instance | `Address` |
 | `PendingUpgrade` | instance | `PendingUpgrade` |
 | `TtlGrace` | instance | `u32` (ledger count; default 0) |
+| `MaxCoverageBps` | instance | `u32` (basis points; absent means `MAX_PLAUSIBLE_BPS = 1_000_000`) |
 | `Paused` | instance | `bool` (absent means not paused) |
 | `MinDocUriLen` | instance | `u32`: shortest `doc_uri` accepted. Absent means `DEFAULT_MIN_DOC_URI_LEN = 10` |
 | `Asset(Address)` | persistent | `AssetRecord` |
@@ -787,6 +788,8 @@ data layouts, with real testnet examples, are in [EVENTS.md](EVENTS.md).
 | `is_covered(sac, min_bps: u32, max_age: u64, min_tier: Tier)` | — | `CoverageStatus` | — | — |
 | `set_ttl_grace(admin: Address, grace_ledgers: u32)` | admin | `()` | — | `ttl_grace_updated grace_ledgers` |
 | `ttl_grace()` | — | `u32` | — | — |
+| `set_max_coverage_bps(max_coverage_bps: u32)` | admin | `()` | — | `max_coverage_bps_updated max_coverage_bps` |
+| `max_coverage_bps()` | — | `u32` | — | — |
 | `is_covered(sac, min_bps: u32, max_age: u64, min_tier: Tier)` | — | `bool` | `Paused` | — |
 | `is_covered_at(sac, min_bps: u32, max_age: u64, min_tier: Tier, as_of_ledger: u32)` | — | `bool` | `FutureLedger`, `Paused` | — |
 | `coverage_status(sac, min_bps: u32, max_age: u64, min_tier: Tier)` | — | `CoverageStatus` | — | — |
@@ -910,6 +913,12 @@ Rules:
   `amount == 0` is always allowed: no reserves at all is a statement the
   protocol exists to be able to carry, and unlike a small non-zero figure it
   cannot be the result of a unit slip.
+- `post_reserve` refuses a figure whose coverage would exceed the admin-set
+  `max_coverage_bps` ceiling with `CoverageAboveCeiling`, after the
+  plausibility window check. The default ceiling is `MAX_PLAUSIBLE_BPS`, so an
+  unconfigured ledger accepts anything the window allows. Lowering the
+  ceiling changes no stored figure; it only governs new reports. Ceilings
+  cannot make a report valid where `ImplausibleAmount` already refuses it.
 
 - `can_post_report` applies the same reporter, asset, amount, URI, timestamp,
   plausibility, freshness and reporter-cap checks as `post_reserve`, but does
