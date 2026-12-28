@@ -361,6 +361,54 @@ during which `is_reporter_active` still answers `true` and
 takes effect the moment it passes. See
 [SPEC.md](SPEC.md#reporter-expiry-and-grace-period-issues-92-and-140).
 
+### `emergency_withdrawal_proposed`
+
+| | Name | Type |
+| --- | --- | --- |
+| topic 0 | `emergency_withdrawal_proposed` | `Symbol` |
+| topic 1 | `owner` | `Address` (account) |
+| topic 2 | `to` | `Address` (account) |
+| data | `amount` | `i128` |
+| data | `unlock_at` | `u64` |
+
+Raised by `propose_emergency_withdrawal`. `unlock_at` is the first timestamp
+at which the withdrawal may run, always 48 hours ahead. This event is the
+notice depositors get, so watch it on any vault you hold a balance in. See
+[SPEC.md](SPEC.md#emergency-withdrawal-override-issue-248).
+
+### `emergency_withdrawal_executed`
+
+| | Name | Type |
+| --- | --- | --- |
+| topic 0 | `emergency_withdrawal_executed` | `Symbol` |
+| topic 1 | `owner` | `Address` (account) |
+| topic 2 | `to` | `Address` (account) |
+| data | `amount` | `i128` |
+
+Raised when the scheduled withdrawal transfers. The balance is rechecked
+first, so a withdrawal the owner has since spent down never gets this far.
+
+### `emergency_withdrawal_cancelled`
+
+| | Name | Type |
+| --- | --- | --- |
+| topic 0 | `emergency_withdrawal_cancelled` | `Symbol` |
+| topic 1 | `owner` | `Address` (account) |
+
+No data map. Raised when the admin abandons a pending emergency withdrawal.
+
+### `score_decay_updated`
+
+| | Name | Type |
+| --- | --- | --- |
+| topic 0 | `score_decay_updated` | `Symbol` |
+| data | `decay_ledgers` | `u32` |
+
+Raised by `set_score_decay_ledgers` with how many ledgers of silence cost a
+reporter one reputation point. `0` turns decay off. No stored score changes:
+the window only governs what `get_reporter_score` computes. See
+[SPEC.md](SPEC.md#reporter-score-decay-issue-250).
+
 ### `stake_requirement_set`
 
 | | Name | Type |
@@ -1041,3 +1089,15 @@ UPDATE_SNAPSHOTS=1 cargo test -p plimsoll-event-snapshots
 The snapshot records field **types and values that are not caller-specific**
 (numbers, symbols, the tier topic), not addresses or hashes, because those are
 random in the test host and are not part of the schema.
+
+
+## Events added by #247, #248, #249, #250
+
+- Ledger: `asset_group_created` (topics: `group`; data: `min_bps`, `max_age`,
+  `min_tier`), `asset_group_member_added` (topics: `group`, `sac`),
+  `asset_group_member_removed` (topics: `group`, `sac`), `asset_group_dissolved`
+  (topic: `group`), `min_coverage_window_updated` (data: `min_max_age`).
+- Vault: `emergency_withdrawal_proposed` (topics: `owner`, `to`, `amount`,
+  `unlock_at`), `emergency_withdrawal_executed` (topics: `owner`, `to`,
+  `amount`), `emergency_withdrawal_cancelled` (topic: `owner`).
+- Registry: `score_decay_updated` (data: `decay_ledgers`).
