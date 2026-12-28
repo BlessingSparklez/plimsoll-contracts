@@ -427,8 +427,8 @@ fn covered_vault_event_schema_matches_the_snapshot() {
             10_000u32,
             DAY,
             Tier::IssuerSigned,
-            approver,
-            100_000_000i128,
+            vault_admin.clone(),
+            i128::MAX,
         ),
     );
     let vault = CoveredVaultClient::new(&f.env, &vault_id);
@@ -443,9 +443,11 @@ fn covered_vault_event_schema_matches_the_snapshot() {
     events.extend(take(&f.env, &vault_id));
     vault.execute_withdraw(&user);
     events.extend(take(&f.env, &vault_id));
+
     let next_vault_admin = Address::generate(&f.env);
     vault.propose_admin(&next_vault_admin);
     events.extend(take(&f.env, &vault_id));
+
     vault.accept_admin();
     events.extend(take(&f.env, &vault_id));
 
@@ -466,7 +468,10 @@ fn covered_vault_event_schema_matches_the_snapshot() {
         "asset_at_risk",
         "asset_recovered",
     ] {
-        assert!(names.contains(&expected), "missing {expected}: {names:?}");
+        assert!(
+            names.contains(&expected),
+            "the harness did not emit {expected}; events: {names:?}"
+        );
     }
     assert_snapshot(
         "covered-vault.events.json",

@@ -6,7 +6,7 @@ use super::*;
 use coverage_ledger::{
     CoverageLedger, CoverageLedgerClient as LedgerClient, MAX_SUPPLY_LEDGER_AGE,
 };
-use plimsoll_types::{Role, PERSISTENT_EXTEND_TO};
+use plimsoll_types::{CoverageStatus, CoveredInfo, Role, PERSISTENT_EXTEND_TO};
 use reporter_registry::{ReporterRegistry, ReporterRegistryClient};
 use soroban_sdk::{
     testutils::{storage::Persistent as _, Address as _, Ledger as _},
@@ -278,9 +278,11 @@ fn weaker_tier_does_not_count() {
     f.supply(1_000 * UNIT);
     f.reserve(&f.transcriber, 1_000 * UNIT, f.now());
     assert!(!f.gate.is_open());
-    assert!(f
-        .ledger
-        .is_covered(&f.sac, &10_000, &DAY, &Tier::Transcribed));
+    assert_eq!(
+        f.ledger
+            .is_covered(&f.sac, &10_000, &DAY, &Tier::Transcribed),
+        CoverageStatus::Covered(CoveredInfo { bps: 10_000 })
+    );
 }
 
 #[test]

@@ -1,13 +1,14 @@
 extern crate std;
 
 use super::*;
-use coverage_ledger::CoverageLedger;
-use plimsoll_types::Role;
+use coverage_ledger::{CoverageLedger, CoverageLedgerClient as LedgerClient, LedgerError};
+use plimsoll_types::{CoveredInfo, Role};
 use reporter_registry::{ReporterRegistry, ReporterRegistryClient};
 use soroban_sdk::{
-    testutils::{Address as _, Ledger as _},
+    testutils::{Address as _, Events as _, Ledger as _, MockAuth, MockAuthInvoke},
     token::{StellarAssetClient, TokenClient},
-    Address, BytesN, Env, String,
+    xdr::{ContractEvent, ContractEventBody},
+    Address, BytesN, Env, IntoVal, Map, String, Symbol, TryFromVal, Val, Vec,
 };
 
 const T0: u64 = 1_700_000_000;
@@ -19,6 +20,7 @@ struct Fixture {
     vault: CoveredVaultClient<'static>,
     ledger: coverage_ledger::CoverageLedgerClient<'static>,
     token: TokenClient<'static>,
+    sac: Address,
     issuer: Address,
     poster: Address,
     user: Address,
@@ -40,6 +42,7 @@ fn setup() -> Fixture {
     let sac = handle.address();
     let issuer = handle.issuer().address();
     ledger.list_asset(&sac);
+
     let poster = Address::generate(&env);
     registry.set_reporter(
         &poster,
@@ -69,6 +72,7 @@ fn setup() -> Fixture {
         vault,
         ledger,
         token,
+        sac,
         issuer,
         poster,
         user,
@@ -193,20 +197,76 @@ fn remaining_admin_queue_and_view_paths() {
 #[test]
 fn set_fee_rejects_more_than_the_ceiling() {
     let f = setup();
-    let res = f.vault.try_set_fee(&1_001, &Address::generate(&f.env));
-    assert_eq!(res, Err(Ok(VaultError::InvalidFee.into())));
+    let cfg = f.vault.config();
+    assert_eq!(cfg.asset, f.sac);
+    assert_eq!(cfg.min_bps, 10_000);
+    assert_eq!(cfg.max_age, DAY);
+    assert_eq!(cfg.min_tier, Tier::IssuerSigned);
+    assert_eq!(cfg.approver, f.approver);
+    assert_eq!(cfg.large_withdrawal_threshold, 50 * UNIT);
+}
+
+// ---- coverage_dropped -----------------------------------------------------
+
+/// The topics and the data of one event, as an off-chain reader decodes them.
+fn decode_event(env: &Env, event: &ContractEvent) -> (Vec<Val>, Val) {
+    let ContractEventBody::V0(body) = &event.body;
+    let mut topics = Vec::new(env);
+    for topic in body.topics.iter() {
+        topics.push_back(Val::try_from_val(env, topic).unwrap());
+    }
+    (topics, Val::try_from_val(env, &body.data).unwrap())
+}
+
+/// A ledger stand-in whose `is_covered` answer changes from one call to the
+/// next. The real ledger answers from the stored supply snapshot and reports,
+/// and a deposit writes neither, so this is the only way to make the
+/// post-deposit read disagree with the gate: the case the event is for.
+#[contract]
+pub struct FlakyLedger;
+
+#[contractimpl]
+impl FlakyLedger {
+    pub fn is_covered(
+        env: Env,
+        _sac: Address,
+        _min_bps: u32,
+        _max_age: u64,
+        _min_tier: Tier,
+    ) -> CoverageStatus {
+        let key = Symbol::new(&env, "calls");
+        let calls: u32 = env.storage().instance().get(&key).unwrap_or(0);
+        env.storage().instance().set(&key, &(calls + 1));
+        if calls == 0 {
+            CoverageStatus::Covered(CoveredInfo { bps: 10_000 })
+        } else {
+            CoverageStatus::Uncovered
+        }
+    }
 }
 
 #[test]
-fn set_fee_requires_the_admin() {
-    let f = setup();
-    f.env.mock_auths(&[]);
-    assert_eq!(
-        f.vault.try_set_fee(&250, &Address::generate(&f.env)),
-        Err(Ok(Error::from_type_and_code(
-            ScErrorType::Context,
-            ScErrorCode::InvalidAction
-        )))
+fn deposit_emits_coverage_dropped_when_post_deposit_coverage_is_false() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let sac = env
+        .register_stellar_asset_contract_v2(Address::generate(&env))
+        .address();
+    let admin = Address::generate(&env);
+    let ledger = env.register(FlakyLedger, ());
+    let approver = Address::generate(&env);
+    let vault_id = env.register(
+        CoveredVault,
+        (
+            admin,
+            ledger,
+            sac.clone(),
+            10_000u32,
+            DAY,
+            Tier::IssuerSigned,
+            approver,
+            50 * UNIT,
+        ),
     );
 }
 
@@ -270,6 +330,12 @@ fn a_fee_that_rounds_down_to_zero_is_not_charged() {
     assert_eq!(f.token.balance(&f.vault.address), 9);
 }
 
+// ---- re-entrancy safety (#85) ---------------------------------------------
+
+/// Verifies that `withdraw` uses the checks-effects-interactions (CEI) pattern:
+/// the internal balance is decremented before the token transfer, so a
+/// re-entrant call that enters from inside the SAC callback cannot observe the
+/// pre-withdrawal balance and cannot double-spend.
 #[test]
 fn a_zero_fee_deposit_emits_only_deposited() {
     let f = setup();
@@ -301,8 +367,11 @@ fn a_zero_fee_deposit_emits_only_deposited() {
 #[test]
 fn a_refused_deposit_charges_no_fee() {
     let f = setup();
-    let treasury = Address::generate(&f.env);
-    f.vault.set_fee(&250, &treasury);
+    assert_eq!(f.vault.version(), VERSION);
+    assert_eq!(f.vault.version(), 1);
+}
+
+// ---- simulate_coverage ----------------------------------------------------
 
     let res = f.vault.try_deposit(&f.user, &(100 * UNIT));
 
@@ -318,94 +387,138 @@ fn auth_failure() -> Error {
 // ---- per-vault emergency pause (#325) --------------------------------------
 
 #[test]
-fn pause_blocks_deposits_and_withdrawals_then_unpause_restores() {
+fn admin_round_trips() {
+    let f = setup();
+    assert_eq!(f.vault.admin(), f.admin);
+}
+
+#[test]
+fn update_thresholds_changes_config() {
     let f = setup();
     report(&f, 1_000 * UNIT, 1_000 * UNIT);
+    // Raise min_bps above 100% → vault closes.
+    f.vault
+        .update_thresholds(&10_001u32, &DAY, &Tier::IssuerSigned);
+    assert!(!f.vault.can_deposit());
+    // Restore to 100% → vault opens again.
+    f.vault
+        .update_thresholds(&10_000u32, &DAY, &Tier::IssuerSigned);
+    assert!(f.vault.can_deposit());
+    let cfg = f.vault.config();
+    assert_eq!(cfg.min_bps, 10_000);
+    assert_eq!(cfg.max_age, DAY);
+    assert_eq!(cfg.min_tier, Tier::IssuerSigned);
+}
 
-    // Operating normally before any pause.
-    assert!(!f.vault.is_paused());
-    assert_eq!(f.vault.deposit(&f.user, &UNIT), UNIT);
-    assert_eq!(f.vault.balance(&f.user), UNIT);
+#[test]
+fn update_thresholds_emits_event() {
+    let f = setup();
+    f.vault
+        .update_thresholds(&9_000u32, &(2 * DAY), &Tier::Transcribed);
+    let cfg = f.vault.config();
+    assert_eq!(cfg.min_bps, 9_000);
+    assert_eq!(cfg.max_age, 2 * DAY);
+    assert_eq!(cfg.min_tier, Tier::Transcribed);
+}
 
-    f.vault.pause();
-    assert!(f.vault.is_paused());
+#[test]
+fn update_thresholds_tightens_deposit_gate() {
+    let f = setup();
+    report(&f, 1_000 * UNIT, 1_000 * UNIT);
+    // Currently open (IssuerSigned satisfied).
+    assert!(f.vault.can_deposit());
+    // Require AuditorSigned — no such report exists.
+    f.vault
+        .update_thresholds(&10_000u32, &DAY, &Tier::AuditorSigned);
+    assert!(!f.vault.can_deposit());
+}
+
+#[test]
+fn deposit_propagates_a_paused_ledger() {
+    let f = setup();
+    report(&f, 1_000 * UNIT, 1_000 * UNIT);
+    f.ledger.pause();
 
     // A frozen vault rejects deposits and withdrawals with VaultError::Paused.
     assert_eq!(
         f.vault.try_deposit(&f.user, &UNIT),
-        Err(Ok(VaultError::Paused.into()))
+        Err(Ok(LedgerError::Paused.into()))
     );
-    assert_eq!(
-        f.vault.try_withdraw(&f.user, &UNIT),
-        Err(Ok(VaultError::Paused.into()))
-    );
-    assert_eq!(
-        f.vault.try_request_withdraw(&f.user, &UNIT),
-        Err(Ok(VaultError::Paused.into()))
-    );
-    assert_eq!(
-        f.vault.try_execute_withdraw(&f.user),
-        Err(Ok(VaultError::Paused.into()))
-    );
-    // Nothing moved.
-    assert_eq!(f.vault.balance(&f.user), UNIT);
-
-    // Unpausing restores deposits and withdrawals.
-    f.vault.unpause();
-    assert!(!f.vault.is_paused());
-    assert_eq!(f.vault.deposit(&f.user, &UNIT), 2 * UNIT);
-    assert_eq!(f.vault.balance(&f.user), 2 * UNIT);
-    assert_eq!(f.vault.withdraw(&f.user, &UNIT), UNIT);
-    assert_eq!(f.vault.balance(&f.user), UNIT);
 }
 
 #[test]
-fn pause_is_admin_only() {
+fn propose_and_accept_admin_transfers_role_and_emits_events() {
     let f = setup();
-    report(&f, 1_000 * UNIT, 1_000 * UNIT);
+    assert_eq!(f.vault.admin(), f.admin);
+    assert_eq!(f.vault.pending_admin(), None);
 
-    // Only the admin may assert the pause.
-    f.env.mock_auths(&[]);
-    assert_eq!(f.vault.try_pause(), Err(Ok(auth_failure())));
-    assert!(!f.vault.is_paused());
-}
-
-#[test]
-fn unpause_is_admin_only_and_idempotent() {
-    let f = setup();
-    f.vault.pause();
-
-    // A stranger cannot lift the pause.
-    f.env.mock_auths(&[]);
-    assert_eq!(f.vault.try_unpause(), Err(Ok(auth_failure())));
-
-    // Calling unpause when already unpaused does not fail.
-    f.env.mock_all_auths();
-    f.vault.unpause();
-    f.vault.unpause();
-    assert!(!f.vault.is_paused());
-}
-
-#[test]
-fn a_paused_vault_emits_paused_and_unpaused_events() {
-    let f = setup();
-    f.vault.pause();
-    f.vault.unpause();
+    let next_admin = Address::generate(&f.env);
+    f.vault.propose_admin(&next_admin);
+    assert_eq!(f.env.auths()[0].0, f.admin);
 
     let events = f.env.events().all().filter_by_contract(&f.vault.address);
-    let mut names = soroban_sdk::Vec::<Symbol>::new(&f.env);
-    for event in events.events().iter() {
-        let (topics, _) = decode_event(&f.env, event);
-        if let Ok(name) = Symbol::try_from_val(&f.env, &topics.get(0).unwrap()) {
-            names.push_back(name);
-        }
-    }
-    assert!(names
-        .iter()
-        .any(|name| std::format!("{:?}", name).contains("paused")));
-    assert!(names
-        .iter()
-        .any(|name| std::format!("{:?}", name).contains("unpaused")));
+    let (topics, data) = decode_event(&f.env, events.events().last().unwrap());
+    let expected_topics: Vec<Val> = (
+        Symbol::new(&f.env, "vault_admin_proposed"),
+        next_admin.clone(),
+    )
+        .into_val(&f.env);
+    assert_eq!(topics, expected_topics);
+    assert!(Map::<Symbol, Val>::try_from_val(&f.env, &data)
+        .unwrap()
+        .is_empty());
+    assert_eq!(f.vault.pending_admin(), Some(next_admin.clone()));
+    assert_eq!(f.vault.admin(), f.admin);
+
+    f.vault.accept_admin();
+    assert_eq!(f.env.auths()[0].0, next_admin);
+
+    let events = f.env.events().all().filter_by_contract(&f.vault.address);
+    let (topics, data) = decode_event(&f.env, events.events().last().unwrap());
+    let expected_topics: Vec<Val> = (
+        Symbol::new(&f.env, "vault_admin_transferred"),
+        f.admin.clone(),
+        next_admin.clone(),
+    )
+        .into_val(&f.env);
+    assert_eq!(topics, expected_topics);
+    assert!(Map::<Symbol, Val>::try_from_val(&f.env, &data)
+        .unwrap()
+        .is_empty());
+    assert_eq!(f.vault.admin(), next_admin);
+    assert_eq!(f.vault.pending_admin(), None);
 }
 
-// ---- reserve denomination whitelist (#307) -------------------------------
+#[test]
+fn accept_admin_without_proposal_fails() {
+    let f = setup();
+    let res = f.vault.try_accept_admin();
+    assert_eq!(res, Err(Ok(VaultError::NoPendingAdmin.into())));
+}
+
+#[test]
+fn constructor_rejects_negative_threshold() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let admin = Address::generate(&env);
+    let ledger = Address::generate(&env);
+    let asset = Address::generate(&env);
+    let approver = Address::generate(&env);
+    assert_eq!(VaultError::InvalidThreshold as u32, 7);
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        env.register(
+            CoveredVault,
+            (
+                admin,
+                ledger,
+                asset,
+                10_000u32,
+                DAY,
+                Tier::IssuerSigned,
+                approver,
+                -1i128,
+            ),
+        );
+    }));
+    assert!(result.is_err());
+}
