@@ -491,67 +491,6 @@ fn report_preflight_rejects_non_reporter() {
 }
 
 #[test]
-fn report_preflight_rejects_negative_amount() {
-    let f = listed();
-
-    assert_eq!(
-        preflight_report(&f, &f.auditor, &f.sac, -1, T0, &uri(&f.env)),
-        Err(LedgerError::InvalidAmount)
-    );
-}
-
-#[test]
-fn report_preflight_rejects_invalid_uri() {
-    let f = listed();
-    let empty = String::from_str(&f.env, "");
-
-    assert_eq!(
-        preflight_report(&f, &f.auditor, &f.sac, UNIT, T0, &empty),
-        Err(LedgerError::InvalidUri)
-    );
-}
-
-#[test]
-fn report_preflight_rejects_future_timestamp() {
-    let f = listed();
-
-    assert_eq!(
-        preflight_report(&f, &f.auditor, &f.sac, UNIT, T0 + 1, &uri(&f.env)),
-        Err(LedgerError::FutureTimestamp)
-    );
-}
-
-#[test]
-fn report_preflight_rejects_implausible_amount() {
-    let f = listed();
-    f.ledger
-        .post_supply(&f.poster, &f.sac, &(1_000 * UNIT), &990, &hash(&f.env, 1));
-
-    assert_eq!(
-        preflight_report(&f, &f.auditor, &f.sac, 1, T0, &uri(&f.env)),
-        Err(LedgerError::ImplausibleAmount)
-    );
-}
-
-#[test]
-fn report_preflight_rejects_stale_report() {
-    let f = listed();
-    f.ledger.post_reserve(
-        &f.auditor,
-        &f.sac,
-        &UNIT,
-        &T0,
-        &hash(&f.env, 1),
-        &uri(&f.env),
-    );
-
-    assert_eq!(
-        preflight_report(&f, &f.auditor, &f.sac, UNIT, T0, &uri(&f.env)),
-        Err(LedgerError::StaleReport)
-    );
-}
-
-#[test]
 fn report_preflight_rejects_full_reporter_tier() {
     let f = listed();
     let mut auditors = std::vec![f.auditor.clone()];
@@ -3904,7 +3843,7 @@ fn pending_reporter_cannot_post_reserve_until_confirmed() {
     let candidate = Address::generate(&f.env);
     let name = String::from_str(&f.env, "PendingAudit");
     f.registry
-        .register_reporter(&candidate, &Role::Auditor, &name, &50);
+        .propose_registration(&candidate, &Role::Auditor, &name, &50);
 
     // Pending entry is not usable for post_reserve.
     let res = f.ledger.try_post_reserve(

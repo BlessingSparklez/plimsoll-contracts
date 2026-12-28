@@ -761,7 +761,7 @@ fn counts_for_tier(registry: &RegistryClient, tier: Tier, reporter: &Address) ->
 /// The `Coverage` a supply figure and a report make together.
 fn coverage_of(supply: &SupplyFigure, report: &ReserveReport) -> Coverage {
     Coverage {
-        bps: coverage_bps(report.amount, supply.amount),
+        bps: compute_bps(report.amount, supply.amount),
         supply: supply.amount,
         reserves: report.amount,
         tier: report.tier,
@@ -1262,14 +1262,28 @@ fn check_figure_and_tier(
     if doc_uri.is_empty() || doc_uri.len() > MAX_URI_LEN {
         return Err(LedgerError::InvalidUri);
     }
+    if doc_uri.len() < configured_min_doc_uri_len(env) {
+        return Err(LedgerError::UriTooShort);
+    }
     if as_of > env.ledger().timestamp() {
         return Err(LedgerError::FutureTimestamp);
+    }
+    let legacy = read_persistent::<ReserveReport>(env, &DataKey::Report(sac.clone(), tier));
+    let report_key = DataKey::ReportBy(sac.clone(), tier, reporter.clone());
+    if let Some(previous) = read_persistent::<ReserveReport>(env, &report_key) {
+        if as_of <= previous.as_of {
+            return Err(LedgerError::StaleReport);
+        }
+    } else if let Some(previous) = legacy.as_ref() {
+        if &previous.reporter == reporter && as_of <= previous.as_of {
+            return Err(LedgerError::StaleReport);
+        }
     }
     if amount != 0 {
         if let Some(supply) = read_persistent::<SupplySnapshot>(env, &DataKey::Supply(sac.clone()))
         {
             if supply.amount > 0 {
-                let bps = coverage_bps(amount, supply.amount);
+                let bps = compute_bps(amount, supply.amount);
                 if !(MIN_PLAUSIBLE_BPS..=MAX_PLAUSIBLE_BPS).contains(&bps) {
                     return Err(LedgerError::ImplausibleAmount);
                 }
@@ -1933,10 +1947,6 @@ impl CoverageLedger {
         tiers
     }
 
-    /// Return the asset record for `sac`, or `None` if not listed.
-    ///
-    /// # Arguments
-    /// * `sac` - the asset to look up
     /// Pre-flight for `post_reserve`: the error it would raise for this
     /// reporter and asset, checked in the same order, without writing any
     /// storage or extending any TTL. Checks that depend on the figure itself
@@ -1975,8 +1985,10 @@ impl CoverageLedger {
             let mut kept: u32 = 0;
             for held_by in index.iter() {
                 let key = DataKey::ReportBy(asset.clone(), tier, held_by.clone());
-                if env.storage().persistent().has(&key)
-                    && counts_for_tier(&registry, tier, &held_by)
+                let report = env.storage().persistent().get::<_, ReserveReport>(&key);
+                if report
+                    .as_ref()
+                    .is_some_and(|r| counts(&env, &registry, &asset, r))
                 {
                     kept += 1;
                 }

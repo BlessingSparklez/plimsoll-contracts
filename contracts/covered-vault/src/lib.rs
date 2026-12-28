@@ -25,7 +25,6 @@ const VERSION: u32 = 3;
 /// recent ledgers only.
 pub const MAX_RESERVE_SNAPSHOTS: u32 = 32;
 
-// Contract metadata for `stellar contract info meta`
 contractmeta!(key = "description", val = "Plimsoll Covered Vault");
 contractmeta!(
     key = "repository",
@@ -289,10 +288,7 @@ pub struct StakeUnlocked {
 pub struct CoveredVault;
 
 fn admin(env: &Env) -> Address {
-    env.storage()
-        .instance()
-        .get(&DataKey::Admin)
-        .expect("admin is set in the constructor")
+    config(env).admin
 }
 
 fn bump_instance(env: &Env) {
@@ -342,7 +338,7 @@ fn write_withdrawal_queue(env: &Env, queue: &Vec<WithdrawalRequest>) {
     );
 }
 
-/// Admin-gated: add a pending delayed withdrawal request.
+/// Add a pending delayed withdrawal request to the queue.
 fn add_withdrawal_request(env: &Env, requester: Address, amount: i128, unlock_ledger: u32) {
     let mut queue = read_withdrawal_queue(env);
     queue.push_back(WithdrawalRequest {
@@ -353,11 +349,11 @@ fn add_withdrawal_request(env: &Env, requester: Address, amount: i128, unlock_le
     write_withdrawal_queue(env, &queue);
 }
 
-/// Return all pending withdrawal requests (paginated via cursor/limit).
+/// Return pending withdrawal requests, paginated via cursor/limit (max 50).
 fn get_withdrawal_queue(env: &Env, cursor: Option<u32>, limit: u32) -> Vec<(Address, i128, u32)> {
     let queue = read_withdrawal_queue(env);
     let start = cursor.unwrap_or(0);
-    let page = limit.min(50u32); // max 50 per call
+    let page = limit.min(50u32);
     let mut out: Vec<(Address, i128, u32)> = Vec::new(env);
     for (i, req) in queue.iter().enumerate() {
         if (i as u32) < start {
@@ -645,7 +641,6 @@ impl CoveredVault {
             approver,
             large_withdrawal_threshold,
         };
-        env.storage().instance().set(&DataKey::Config, &cfg);
         env.storage().instance().set(&DataKey::Admin, &admin);
         audit::record(&env, AuditAction::Initialized, &cfg.admin, 0);
         bump_instance(&env);
@@ -843,23 +838,8 @@ impl CoveredVault {
         new_balance
     }
 
-    /// Withdraw `amount` from the caller's vault balance. Never blocked by
-    /// coverage — users can always exit regardless of coverage status.
-    ///
-    /// Uses the checks-effects-interactions pattern: the internal balance is
-    /// decremented before the token transfer, making re-entrancy from the SAC
-    /// callback unable to observe the pre-withdrawal balance.
-    ///
-    /// # Arguments
-    /// * `to` - the withdrawer; must authorise this call
-    /// * `amount` - asset units to withdraw; must be positive
-    ///
-    /// # Errors
-    /// * [`VaultError::InvalidAmount`] when `amount ≤ 0`
-    /// * [`VaultError::InsufficientBalance`] when `amount > current_balance`
-    ///
-    /// # Events
-    /// * [`Withdrawn`] on success
+    /// Withdraw immediately from the caller's balance. Amounts above the
+    /// configured threshold also need the approver's authorisation.
     pub fn withdraw(env: Env, to: Address, amount: i128) -> i128 {
         to.require_auth();
         require_not_paused(&env);
@@ -944,6 +924,7 @@ impl CoveredVault {
         available_at
     }
 
+    /// Execute a queued withdrawal after its delay has elapsed.
     pub fn execute_withdraw(env: Env, to: Address) -> i128 {
         to.require_auth();
         require_not_paused(&env);
@@ -984,17 +965,9 @@ impl CoveredVault {
         new_balance
     }
 
-    /// Return the vault balance of `of`.
-    ///
-    /// # Arguments
-    /// * `of` - the address to query
+    /// Set the delay applied to newly queued withdrawals.
     pub fn set_withdrawal_delay(env: Env, delay_seconds: u64) {
-        let admin: Address = env
-            .storage()
-            .instance()
-            .get(&DataKey::Admin)
-            .expect("admin is set in the constructor");
-        admin.require_auth();
+        admin(&env).require_auth();
         if env
             .ledger()
             .timestamp()
@@ -1020,10 +993,7 @@ impl CoveredVault {
         balance_of(&env, &of)
     }
 
-    /// Return the vault's immutable configuration.
-    /// The vault's actual on-chain token balance, read straight from the
-    /// asset's SAC rather than the internally tracked per-depositor sum.
-    /// A pure read: touches no vault storage, so no TTL is extended.
+    /// The vault's actual on-chain token balance.
     pub fn get_balance(env: Env) -> i128 {
         let cfg = config(&env);
         token::TokenClient::new(&env, &cfg.asset).balance(&env.current_contract_address())
@@ -1208,10 +1178,10 @@ impl CoveredVault {
         requester.require_auth();
         audit::record(&env, AuditAction::WithdrawalQueued, &requester, amount);
         add_withdrawal_request(&env, requester, amount, unlock_ledger);
+        bump_instance(&env);
     }
 
-    /// Return all pending withdrawal requests (paginated via cursor/limit).
-    /// Returns empty vec when no requests pending.
+    /// Return pending withdrawal requests (paginated via cursor/limit).
     pub fn get_withdrawal_queue(
         env: Env,
         cursor: Option<u32>,
@@ -1221,7 +1191,7 @@ impl CoveredVault {
     }
 
     pub fn pending_admin(env: Env) -> Option<Address> {
-        env.storage().instance().get(&DataKey::PendingAdmin)
+        pending_admin(&env)
     }
 
     /// Propose a new admin for the vault's two-step admin transfer.
@@ -1237,13 +1207,15 @@ impl CoveredVault {
 
     /// Accept a pending admin proposal, transferring the admin role.
     pub fn accept_admin(env: Env) {
-        let new_admin: Address = env
-            .storage()
-            .instance()
-            .get(&DataKey::PendingAdmin)
-            .unwrap_or_else(|| panic_with_error!(&env, VaultError::NoPendingAdmin));
+        let new_admin = match pending_admin(&env) {
+            Some(new_admin) => new_admin,
+            None => panic_with_error!(&env, VaultError::NoPendingAdmin),
+        };
         new_admin.require_auth();
         let old_admin = admin(&env);
+        let mut cfg = config(&env);
+        cfg.admin = new_admin.clone();
+        env.storage().instance().set(&DataKey::Config, &cfg);
         env.storage().instance().set(&DataKey::Admin, &new_admin);
         env.storage().instance().remove(&DataKey::PendingAdmin);
         bump_instance(&env);
