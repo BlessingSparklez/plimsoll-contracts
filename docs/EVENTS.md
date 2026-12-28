@@ -44,6 +44,27 @@ Testnet: PUSD was listed in
 with `code = "PUSD"` and
 `issuer = GBIE3ANCRVCBWETUZXWYKRMP27LQVJHX757XXAQUT3LYHVTNFPPPXEY4`.
 
+### `asset_delisted`
+
+| | Name | Type |
+| --- | --- | --- |
+| topic 0 | `asset_delisted` | `Symbol` |
+| topic 1 | `sac` | `Address` (contract) |
+
+No data map. Raised once per listed asset actually removed by `batch_delist`;
+unlisted addresses passed in the batch are skipped without emitting an event.
+
+### `asset_retired`
+
+| | Name | Type |
+| --- | --- | --- |
+| topic 0 | `asset_retired` | `Symbol` |
+| topic 1 | `old` | `Address` (contract) |
+| data | `replacement` | `Address` (contract) |
+
+Raised by `retire_asset` after the alias and retirement timestamp are stored.
+Both assets must be listed, and `old` can be retired only once.
+
 ### `supply_posted`
 
 | | Name | Type |
@@ -432,44 +453,6 @@ Raised by `set_reporter_metadata_hash`. `metadata_hash` is the SHA-256 of the
 document the reporter pins on IPFS; void means the commitment was cleared.
 `revoke` removes the commitment without a separate event; treat
 `reporter_revoked` as clearing it.
-### `whitelist_mode_set`
-
-| | Name | Type |
-| --- | --- | --- |
-| topic 0 | `whitelist_mode_set` | `Symbol` |
-| data | `enabled` | `bool` |
-
-No address topic. Emitted when the admin turns reporter whitelist mode on or
-off.
-
-### `reporter_whitelisted`
-
-| | Name | Type |
-| --- | --- | --- |
-| topic 0 | `reporter_whitelisted` | `Symbol` |
-| topic 1 | `reporter` | `Address` |
-
-No data map. Emitted when an address is added to the whitelist.
-
-### `reporter_unwhitelisted`
-
-| | Name | Type |
-| --- | --- | --- |
-| topic 0 | `reporter_unwhitelisted` | `Symbol` |
-| topic 1 | `reporter` | `Address` |
-
-No data map. Emitted when an address is removed from the whitelist.
-
-### `delegation_changed`
-
-| | Name | Type |
-| --- | --- | --- |
-| topic 0 | `delegation_changed` | `Symbol` |
-| topic 1 | `reporter` | `Address` |
-| topic 2 | `delegator` | `Address` |
-| data | `new_amount` | `i128` |
-
-Emitted after one delegator's locked amount for one reporter changes.
 
 ### `reporter_revoked`
 
@@ -565,6 +548,51 @@ Raised after `stake_changed` by `reduce_stake`, and by `revoke` and
 Same layout as the coverage ledger's, above. The two are distinct events on
 distinct contracts, so filter on `contract_id` as well as the topic.
 
+### `admin_proposed`
+
+| | Name | Type |
+| --- | --- | --- |
+| topic 0 | `admin_proposed` | `Symbol` |
+| topic 1 | `proposer` | `Address` (account) |
+| topic 2 | `candidate` | `Address` (account) |
+| data | `created_at_ledger` | `u32` |
+
+Raised by `propose_admin` when an active reporter opens a vote to admit a new
+registry admin.
+
+### `admin_vote_cast`
+
+| | Name | Type |
+| --- | --- | --- |
+| topic 0 | `admin_vote_cast` | `Symbol` |
+| topic 1 | `voter` | `Address` (account) |
+| topic 2 | `candidate` | `Address` (account) |
+| data | `votes` | `u32` |
+
+Raised by `vote_admin` for every accepted vote, including the one that reaches
+quorum.
+
+### `admin_admitted`
+
+| | Name | Type |
+| --- | --- | --- |
+| topic 0 | `admin_admitted` | `Symbol` |
+| topic 1 | `candidate` | `Address` (account) |
+| data | `votes` | `u32` |
+
+Raised by `vote_admin`, after `admin_vote_cast`, when the candidate reaches
+`admin_vote_quorum` and becomes the registry admin.
+
+### `admin_vote_quorum_set`
+
+| | Name | Type |
+| --- | --- | --- |
+| topic 0 | `admin_vote_quorum_set` | `Symbol` |
+| data | `quorum` | `u32` |
+
+Raised by `set_admin_vote_quorum` after storing the new number of votes needed
+to admit a new admin.
+
 ### `upgrade_proposed`, `upgrade_executed`, `upgrade_cancelled`
 
 Same layouts as the coverage ledger's upgrade events, above. The two contracts
@@ -648,6 +676,72 @@ current coverage ratio is below it. `bps` is `0` when the ledger has no figure.
 
 Withdrawal is not gated on coverage. Amounts above the configured threshold
 also require the vault's secondary approver. No testnet example yet.
+Raised when a queued withdrawal is executed. Withdrawal is not gated on
+coverage: a depositor can always leave once any configured delay has elapsed.
+No testnet example yet.
+
+### `withdrawal_queued`
+
+| | Name | Type |
+| --- | --- | --- |
+| topic 0 | `withdrawal_queued` | `Symbol` |
+| topic 1 | `to` | `Address` |
+| data | `amount` | `i128` |
+| data | `available_at` | `u64` |
+
+Raised by `request_withdraw` after the request is stored. A new request for the
+same address replaces the previous request and restarts the delay; changing the
+configured delay does not affect a request already queued.
+
+### `withdrawal_tiers_set`
+
+| | Name | Type |
+| --- | --- | --- |
+| topic 0 | `withdrawal_tiers_set` | `Symbol` |
+| data | `small_delay` | `u64` |
+| data | `large_delay` | `u64` |
+
+Raised by `set_withdrawal_tiers` after storing the tiered delays.
+
+### `vault_admin_proposed`
+
+| | Name | Type |
+| --- | --- | --- |
+| topic 0 | `vault_admin_proposed` | `Symbol` |
+| topic 1 | `new_admin` | `Address` |
+
+No data map. Raised by `propose_admin` when the current vault admin proposes a
+new admin address.
+
+### `vault_admin_transferred`
+
+| | Name | Type |
+| --- | --- | --- |
+| topic 0 | `vault_admin_transferred` | `Symbol` |
+| topic 1 | `old_admin` | `Address` |
+| topic 2 | `new_admin` | `Address` |
+
+No data map. Raised by `accept_admin` when the proposed admin accepts the role.
+
+### `vault_admin_proposed`
+
+| | Name | Type |
+| --- | --- | --- |
+| topic 0 | `vault_admin_proposed` | `Symbol` |
+| topic 1 | `new_admin` | `Address` |
+
+No data map. Raised by `propose_admin` when the current vault admin proposes a
+new admin address.
+
+### `vault_admin_transferred`
+
+| | Name | Type |
+| --- | --- | --- |
+| topic 0 | `vault_admin_transferred` | `Symbol` |
+| topic 1 | `old_admin` | `Address` |
+| topic 2 | `new_admin` | `Address` |
+
+No data map. Raised by `accept_admin` when the proposed admin accepts the role.
 
 ### `reserve_approval_changed`
 

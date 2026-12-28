@@ -220,6 +220,14 @@ pub struct AssetRecord {
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WithdrawalRequest {
+    pub requester: Address,
+    pub amount: i128,
+    pub unlock_ledger: u32,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SupplySnapshot {
     pub amount: i128,
     pub ledger: u32,

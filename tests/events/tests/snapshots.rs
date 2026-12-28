@@ -485,7 +485,17 @@ fn covered_vault_event_schema_matches_the_snapshot() {
 
     vault.set_alert_threshold(&10_001);
     events.extend(take(&f.env, &vault_id));
-    vault.deposit(&user, &(10 * UNIT));
+
+    vault.request_withdraw(&user, &(10 * UNIT));
+    events.extend(take(&f.env, &vault_id));
+    vault.execute_withdraw(&user);
+    events.extend(take(&f.env, &vault_id));
+
+    let next_vault_admin = Address::generate(&f.env);
+    vault.propose_admin(&next_vault_admin);
+    events.extend(take(&f.env, &vault_id));
+
+    vault.accept_admin();
     events.extend(take(&f.env, &vault_id));
 
     let names: std::vec::Vec<&str> = events.iter().map(|event| event.name.as_str()).collect();
@@ -497,7 +507,6 @@ fn covered_vault_event_schema_matches_the_snapshot() {
         "fee_set",
         "fee_charged",
         "deposited",
-        "reserve_snapshot_recorded",
         "withdrawal_queued",
         "withdrawn",
         "alert_threshold_updated",
