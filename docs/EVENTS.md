@@ -44,27 +44,6 @@ Testnet: PUSD was listed in
 with `code = "PUSD"` and
 `issuer = GBIE3ANCRVCBWETUZXWYKRMP27LQVJHX757XXAQUT3LYHVTNFPPPXEY4`.
 
-### `asset_delisted`
-
-| | Name | Type |
-| --- | --- | --- |
-| topic 0 | `asset_delisted` | `Symbol` |
-| topic 1 | `sac` | `Address` (contract) |
-
-No data map. Raised once per listed asset actually removed by `batch_delist`;
-unlisted addresses passed in the batch are skipped without emitting an event.
-
-### `asset_retired`
-
-| | Name | Type |
-| --- | --- | --- |
-| topic 0 | `asset_retired` | `Symbol` |
-| topic 1 | `old` | `Address` (contract) |
-| data | `replacement` | `Address` (contract) |
-
-Raised by `retire_asset` after the alias and retirement timestamp are stored.
-Both assets must be listed, and `old` can be retired only once.
-
 ### `supply_posted`
 
 | | Name | Type |
@@ -676,72 +655,6 @@ current coverage ratio is below it. `bps` is `0` when the ledger has no figure.
 
 Withdrawal is not gated on coverage. Amounts above the configured threshold
 also require the vault's secondary approver. No testnet example yet.
-Raised when a queued withdrawal is executed. Withdrawal is not gated on
-coverage: a depositor can always leave once any configured delay has elapsed.
-No testnet example yet.
-
-### `withdrawal_queued`
-
-| | Name | Type |
-| --- | --- | --- |
-| topic 0 | `withdrawal_queued` | `Symbol` |
-| topic 1 | `to` | `Address` |
-| data | `amount` | `i128` |
-| data | `available_at` | `u64` |
-
-Raised by `request_withdraw` after the request is stored. A new request for the
-same address replaces the previous request and restarts the delay; changing the
-configured delay does not affect a request already queued.
-
-### `withdrawal_tiers_set`
-
-| | Name | Type |
-| --- | --- | --- |
-| topic 0 | `withdrawal_tiers_set` | `Symbol` |
-| data | `small_delay` | `u64` |
-| data | `large_delay` | `u64` |
-
-Raised by `set_withdrawal_tiers` after storing the tiered delays.
-
-### `vault_admin_proposed`
-
-| | Name | Type |
-| --- | --- | --- |
-| topic 0 | `vault_admin_proposed` | `Symbol` |
-| topic 1 | `new_admin` | `Address` |
-
-No data map. Raised by `propose_admin` when the current vault admin proposes a
-new admin address.
-
-### `vault_admin_transferred`
-
-| | Name | Type |
-| --- | --- | --- |
-| topic 0 | `vault_admin_transferred` | `Symbol` |
-| topic 1 | `old_admin` | `Address` |
-| topic 2 | `new_admin` | `Address` |
-
-No data map. Raised by `accept_admin` when the proposed admin accepts the role.
-
-### `vault_admin_proposed`
-
-| | Name | Type |
-| --- | --- | --- |
-| topic 0 | `vault_admin_proposed` | `Symbol` |
-| topic 1 | `new_admin` | `Address` |
-
-No data map. Raised by `propose_admin` when the current vault admin proposes a
-new admin address.
-
-### `vault_admin_transferred`
-
-| | Name | Type |
-| --- | --- | --- |
-| topic 0 | `vault_admin_transferred` | `Symbol` |
-| topic 1 | `old_admin` | `Address` |
-| topic 2 | `new_admin` | `Address` |
-
-No data map. Raised by `accept_admin` when the proposed admin accepts the role.
 
 ### `reserve_approval_changed`
 
@@ -975,13 +888,16 @@ The snapshot records field **types and values that are not caller-specific**
 random in the test host and are not part of the schema.
 
 
-## Events added by #247, #248, #249, #250
+### `admin_action_proposed`, `admin_action_executed`, `admin_action_cancelled`
 
-- Ledger: `asset_group_created` (topics: `group`; data: `min_bps`, `max_age`,
-  `min_tier`), `asset_group_member_added` (topics: `group`, `sac`),
-  `asset_group_member_removed` (topics: `group`, `sac`), `asset_group_dissolved`
-  (topic: `group`), `min_coverage_window_updated` (data: `min_max_age`).
-- Vault: `emergency_withdrawal_proposed` (topics: `owner`, `to`, `amount`,
-  `unlock_at`), `emergency_withdrawal_executed` (topics: `owner`, `to`,
-  `amount`), `emergency_withdrawal_cancelled` (topic: `owner`).
-- Registry: `score_decay_updated` (data: `decay_ledgers`).
+Emitted by the registry time-locked admin queue. Each event carries the numeric
+`action_id`; `admin_action_proposed` also carries `executable_at_ledger`.
+The payload of the queued action is readable from `get_admin_action(action_id)`.
+
+### `report_cadence_set`
+
+Emitted by `coverage-ledger.set_report_cadence` with the new `ledgers` value.
+
+### `reserve_denomination_set`
+
+Emitted by `covered-vault.set_reserve_denomination` with the new denomination.

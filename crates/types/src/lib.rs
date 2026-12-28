@@ -43,10 +43,6 @@ pub const MIN_PLAUSIBLE_BPS: u32 = 1;
 /// says more about the reporter than the reserves.
 pub const MAX_PLAUSIBLE_BPS: u32 = 1_000_000;
 
-/// Default cap on how many distinct reporters one asset may hold, set at the
-/// registry and enforced by the coverage ledger.
-pub const DEFAULT_MAX_REPORTERS_PER_ASSET: u32 = 20;
-
 /// What a registered address is allowed to say.
 #[contracttype]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -55,6 +51,15 @@ pub enum Role {
     Auditor = 1,
     Transcriber = 2,
     SupplyPoster = 3,
+}
+
+/// What currency a vault's reserves are denominated in.
+#[contracttype]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum ReserveDenomination {
+    Xlm = 1,
+    Token = 2,
 }
 
 /// How much weight a reserve report carries. Ordered: higher is stronger.
@@ -220,14 +225,6 @@ pub struct AssetRecord {
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct WithdrawalRequest {
-    pub requester: Address,
-    pub amount: i128,
-    pub unlock_ledger: u32,
-}
-
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SupplySnapshot {
     pub amount: i128,
     pub ledger: u32,
@@ -299,7 +296,42 @@ pub enum CoverageStatus {
     Paused,
 }
 
+/// Minimum ledgers between proposing and executing an administrative write in
+/// the reporter registry: 24 hours at 5-second ledgers.
+pub const ADMIN_ACTION_DELAY_LEDGERS: u32 = DAY_IN_LEDGERS;
+
+/// An administrative write the reporter registry can queue behind the 24-hour
+/// time lock.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum AdminAction {
+    SetReporter(Address, Role, String),
+    Revoke(Address),
+    SetStakeRequirement(Address, i128),
+    TopUpStake(Address, i128),
+    ReduceStake(Address, i128),
+    TransferAdmin(Address),
+}
+
+/// A queued administrative action and the first ledger at which it may run.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PendingAdminAction {
+    pub action: AdminAction,
+    pub executable_at_ledger: u32,
+}
+
 /// A proposed contract upgrade and the first ledger at which it may execute.
+/// How concentrated one asset's counting reports are across reporters.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DiversityScore {
+    pub reporters: u32,
+    pub largest_share_bps: u32,
+    pub score_bps: u32,
+    pub penalised: bool,
+}
+
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PendingUpgrade {
@@ -367,7 +399,6 @@ pub fn coverage_bps(reserves: i128, supply: i128) -> u32 {
 pub trait RegistryInterface {
     fn role_of(env: Env, reporter: Address) -> Option<Role>;
     fn has_minimum_stake(env: Env, reporter: Address) -> bool;
-    fn max_reporters(env: Env) -> u32;
 }
 
 /// The subset of a SEP-41 token that coverage-ledger calls when an asset opts
