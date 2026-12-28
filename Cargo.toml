@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
   "crates/types",
+  "crates/validation",
   "contracts/reporter-registry",
   "contracts/coverage-ledger",
   "contracts/covered-vault",
@@ -18,6 +19,7 @@ members = [
 # `cargo test -p plimsoll-e2e`.
 default-members = [
   "crates/types",
+  "crates/validation",
   "contracts/reporter-registry",
   "contracts/coverage-ledger",
   "contracts/covered-vault",
@@ -36,6 +38,7 @@ repository = "https://github.com/plimsoll-protocol/plimsoll-contracts"
 [workspace.dependencies]
 soroban-sdk = "29.0.1"
 plimsoll-types = { path = "crates/types" }
+plimsoll-validation = { path = "crates/validation" }
 
 [profile.release]
 opt-level = "z"

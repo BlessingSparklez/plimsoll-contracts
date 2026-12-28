@@ -12,6 +12,10 @@
 //! stellar contract build
 //! cargo test -p plimsoll-e2e
 //! ```
+//!
+//! The imported vault client takes eight constructor arguments, which trips
+//! clippy's argument-count lint in the generated code.
+#![allow(clippy::too_many_arguments)]
 
 use soroban_sdk::{
     testutils::{Address as _, Ledger as _},
@@ -99,16 +103,17 @@ fn deposit_gated_on_fresh_coverage_and_withdraw_never_blocked() {
     let token = TokenClient::new(&env, &sac);
 
     let vault_admin = Address::generate(&env);
+    let vault_approver = Address::generate(&env);
     let vault_id = env.register(
         vault::WASM,
         (
-            admin.clone(),
+            vault_admin.clone(),
             ledger_id.clone(),
             sac.clone(),
             MIN_BPS,
             MAX_AGE,
             vault::Tier::IssuerSigned,
-            vault_admin.clone(),
+            vault_approver,
             1_000 * UNIT,
         ),
     );
@@ -307,17 +312,18 @@ fn upgrade_preserves_all_existing_storage_values() {
     let sac = handle.address();
     let issuer = handle.issuer().address();
 
-    let approver = Address::generate(&env);
+    let vault_admin = Address::generate(&env);
+    let vault_approver = Address::generate(&env);
     let vault_id = env.register(
         vault::WASM,
         (
-            admin.clone(),
+            vault_admin,
             ledger_id.clone(),
             sac.clone(),
             MIN_BPS,
             MAX_AGE,
             vault::Tier::IssuerSigned,
-            approver.clone(),
+            vault_approver,
             1_000 * UNIT,
         ),
     );
