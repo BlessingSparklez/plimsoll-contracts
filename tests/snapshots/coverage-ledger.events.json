@@ -181,22 +181,47 @@
       }
     },
     {
-      "name": "max_coverage_bps_updated",
+      "name": "admin_transferred",
       "topics": [
-        "max_coverage_bps_updated"
+        "admin_transferred",
+        "<account>"
+      ],
+      "data": {}
+    },
+    {
+      "name": "reserve_retracted",
+      "topics": [
+        "reserve_retracted",
+        "<contract>",
+        2
       ],
       "data": {
-        "max_coverage_bps": 20000
+        "as_of": 1700000000,
+        "reporter": "<account>"
       }
     },
     {
-      "name": "aggregation_strategy_set",
+      "name": "reserve_retracted",
       "topics": [
-        "aggregation_strategy_set",
-        "<contract>"
+        "reserve_retracted",
+        "<contract>",
+        3
       ],
       "data": {
-        "strategy": 1
+        "as_of": 1700000000,
+        "reporter": "<account>"
+      }
+    },
+    {
+      "name": "reserve_retracted",
+      "topics": [
+        "reserve_retracted",
+        "<contract>",
+        1
+      ],
+      "data": {
+        "as_of": 1700000000,
+        "reporter": "<account>"
       }
     },
     {
@@ -204,14 +229,6 @@
       "topics": [
         "asset_delisted",
         "<contract>"
-      ],
-      "data": {}
-    },
-    {
-      "name": "admin_transferred",
-      "topics": [
-        "admin_transferred",
-        "<account>"
       ],
       "data": {}
     },
