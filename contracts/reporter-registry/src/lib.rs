@@ -3,8 +3,9 @@
 #![no_std]
 
 use plimsoll_types::{
-    PendingUpgrade, ReporterInfo, ReporterMetadata, Role, INSTANCE_EXTEND_TO, INSTANCE_THRESHOLD,
-    PERSISTENT_EXTEND_TO, PERSISTENT_THRESHOLD, UPGRADE_DELAY_LEDGERS,
+    PendingUpgrade, ReporterInfo, ReporterMetadata, Role, DEFAULT_MAX_REPORTERS_PER_ASSET,
+    INSTANCE_EXTEND_TO, INSTANCE_THRESHOLD, PERSISTENT_EXTEND_TO, PERSISTENT_THRESHOLD,
+    UPGRADE_DELAY_LEDGERS,
 };
 use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, contracttype, panic_with_error,
@@ -28,6 +29,8 @@ enum DataKey {
     Stake(Address),
     PendingReporter(Address),
     PendingUpgrade,
+    /// Registry-level cap on reporters per asset. Absent means the default.
+    MaxReporters,
 }
 
 #[contracterror]
@@ -42,6 +45,13 @@ pub enum RegistryError {
     InvalidStakeAmount = 6,
     InsufficientStake = 7,
     ReporterAlreadyRegistered = 8,
+    InvalidMaxReporters = 9,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MaxReportersSet {
+    pub max: u32,
 }
 
 #[contractevent]
@@ -177,6 +187,14 @@ fn bump_instance(env: &Env) {
 
 fn pending(env: &Env) -> Option<PendingUpgrade> {
     env.storage().instance().get(&DataKey::PendingUpgrade)
+}
+
+/// The configured per-asset reporter cap, or the default when never set.
+fn configured_max_reporters(env: &Env) -> u32 {
+    env.storage()
+        .instance()
+        .get(&DataKey::MaxReporters)
+        .unwrap_or(DEFAULT_MAX_REPORTERS_PER_ASSET)
 }
 
 fn meets_minimum_stake(env: &Env, reporter: &Address) -> bool {
@@ -731,6 +749,30 @@ impl ReporterRegistry {
         info
     }
 
+    /// The registry-level cap on how many reporters one asset may hold.
+    pub fn max_reporters(env: Env) -> u32 {
+        configured_max_reporters(&env)
+    }
+
+    /// Set the cap. Zero is refused so no asset can be locked out entirely.
+    pub fn set_max_reporters(env: Env, max: u32) {
+        admin(&env).require_auth();
+        if max == 0 {
+            panic_with_error!(&env, RegistryError::InvalidMaxReporters);
+        }
+        env.storage().instance().set(&DataKey::MaxReporters, &max);
+        bump_instance(&env);
+        MaxReportersSet { max }.publish(&env);
+    }
+
+    /// Transfer admin rights to `new_admin`. Requires both current and new
+    /// admin to authorise.
+    ///
+    /// # Arguments
+    /// * `new_admin` - the address that will become administrator
+    ///
+    /// # Events
+    /// * [`AdminTransferred`] on success
     pub fn transfer_admin(env: Env, new_admin: Address) {
         admin(&env).require_auth();
         new_admin.require_auth();

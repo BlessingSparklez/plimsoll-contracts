@@ -67,20 +67,19 @@
       }
     },
     {
-      "name": "bond_locked",
+      "name": "alert_threshold_updated",
       "topics": [
-        "bond_locked",
-        "<account>"
+        "alert_threshold_updated"
       ],
       "data": {
-        "amount": 100000000,
-        "bond_after": 100000000
+        "new_threshold_bps": 10001,
+        "old_threshold_bps": 0
       }
     },
     {
-      "name": "bond_withdrawn",
+      "name": "deposited",
       "topics": [
-        "bond_withdrawn",
+        "deposited",
         "<account>"
       ],
       "data": {
@@ -88,25 +87,14 @@
       }
     },
     {
-      "name": "bond_locked",
+      "name": "coverage_alert",
       "topics": [
-        "bond_locked",
-        "<account>"
+        "coverage_alert",
+        "<contract>"
       ],
       "data": {
-        "amount": 100000000,
-        "bond_after": 100000000
-      }
-    },
-    {
-      "name": "bond_forfeited",
-      "topics": [
-        "bond_forfeited",
-        "<account>"
-      ],
-      "data": {
-        "amount": 100000000,
-        "recipient": "<account>"
+        "bps": 10000,
+        "threshold_bps": 10001
       }
     }
   ]

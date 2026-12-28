@@ -67,7 +67,7 @@ codes as literal numbers, so a renumbering fails CI.
 | 6 | [`InvalidStakeAmount`](#6-invalidstakeamount) | [`InvalidAmount`](#6-invalidamount) | |
 | 7 | [`InsufficientStake`](#7-insufficientstake) | [`FutureLedger`](#7-futureledger) | |
 | 8 | [`ReporterAlreadyRegistered`](#8-reporteralreadyregistered) | [`StaleLedger`](#8-staleledger) | |
-| 9 | | [`FutureTimestamp`](#9-futuretimestamp) | |
+| 9 | [`InvalidMaxReporters`](#9-invalidmaxreporters) | [`FutureTimestamp`](#9-futuretimestamp) | |
 | 10 | | [`StaleReport`](#10-stalereport) | |
 | 11 | | [`InvalidUri`](#11-invaliduri) | |
 | 12 | | [`ImplausibleAmount`](#12-implausibleamount) | |
@@ -79,7 +79,11 @@ codes as literal numbers, so a renumbering fails CI.
 | 18 | | [`LedgerTooOld`](#18-ledgertooold) | |
 | 19 | | [`NoReportToRetract`](#19-noreporttoretract) | |
 | 20 | | [`InsufficientStake`](#20-insufficientstake) | |
-| 21 | | [`ReportersNotWithdrawn`](#21-reportersnotwithdrawn) | |
+| 21 | | [`TooManyReportersPerAsset`](#21-toomanyreportersperasset) | |
+| 22 | | [`ReportNotFound`](#22-reportnotfound) | |
+| 23 | | [`ReportNotStale`](#23-reportnotstale) | |
+| 24 | | [`AlreadyChallenged`](#24-alreadychallenged) | |
+| 25 | | [`NoReportForProof`](#25-noreportforproof) | |
 
 ## RegistryError
 
@@ -129,6 +133,12 @@ registered reporter updating their own entry.
 - **Raised by:** `reduce_stake(reporter, amount)` and `register_reporter(reporter, name)`.
 - **Cause:** The reduction exceeds tracked stake, or the reporter's balance is below `min_stake_stroops` at registration.
 - **Remedy:** Check `stake_of(reporter)` before reducing stake, or fund the reporter with the required balance before registering.
+
+### 9 `InvalidMaxReporters`
+
+- **Raised by:** `set_max_reporters`.
+- **Cause:** `max` is `0`.
+- **Remedy:** Pass a cap of at least `1`.
 
 ### 8 `ReporterAlreadyRegistered`
 
@@ -227,7 +237,7 @@ when several apply the caller sees the first:
 | --- | --- |
 | `list_asset` | `NotAStellarAsset` (not a SAC), `AlreadyListed`, `NotAStellarAsset` (SAC name has no issuer) |
 | `post_supply` | auth, `Paused`, `NotSupplyPoster`, `AssetNotListed`, `InsufficientStake`, `InvalidAmount`, `FutureLedger`, `LedgerTooOld`, `StaleLedger` |
-| `post_reserve` | auth, `Paused`, `AssetNotListed`, `NotReporter`, `InvalidAmount`, `InvalidUri`, `FutureTimestamp`, `ImplausibleAmount`, `StaleReport`, `TooManyReporters` |
+| `post_reserve` | auth, `Paused`, `AssetNotListed`, `NotReporter`, `InvalidAmount`, `InvalidUri`, `FutureTimestamp`, `ImplausibleAmount`, `StaleReport`, `TooManyReporters`, `TooManyReportersPerAsset` |
 | `retract_reserve` | auth, `AssetNotListed`, `NotReporter`, `NoReportToRetract` |
 | `delist_asset` | auth, `AssetNotListed`, `ReportersNotWithdrawn` |
 | `batch_delist` | auth, `AssetNotListed`, `ReportersNotWithdrawn` |
@@ -423,15 +433,38 @@ when several apply the caller sees the first:
 - **Remedy:** Sign with the address that posted the report, and confirm the
   report still exists at the reporter's current tier.
 
-### 21 `ReportersNotWithdrawn`
+### 21 `TooManyReportersPerAsset`
 
-- **Raised by:** `delist_asset(sac)` and `batch_delist(assets)`.
-- **Cause:** At least one reporter still has a stored report for the asset
-  whose reporter is still entitled to its tier. Reports from revoked or
-  re-roled reporters do not block delisting.
-- **Remedy:** Have every remaining reporter call `retract_reserve(reporter, sac)`
-  first, then delist again. For a batch, check every asset: the whole batch
-  reverts while any asset still has a counting reporter.
+- **Raised by:** `post_reserve`, `post_reserve_with_proof`.
+- **Cause:** The reporter is new to the asset and the asset already holds the
+  registry's `max_reporters()` distinct reporters, even after entries of
+  reporters who no longer count were reclaimed.
+- **Remedy:** Retract an old report or revoke a reporter to free a slot, or have
+  the admin raise the cap with `set_max_reporters`.
+
+### 22 `ReportNotFound`
+
+- **Raised by:** `challenge_report`.
+- **Cause:** No stored report exists for `(sac, tier, reporter)`.
+- **Remedy:** Challenge an existing report; check the tier and reporter.
+
+### 23 `ReportNotStale`
+
+- **Raised by:** `challenge_report`.
+- **Cause:** The report's `as_of` is not older than `CHALLENGE_WINDOW_SECS`.
+- **Remedy:** Wait until the report is older than the seven-day window.
+
+### 24 `AlreadyChallenged`
+
+- **Raised by:** `challenge_report`.
+- **Cause:** The report already has an open challenge.
+- **Remedy:** Wait for the reporter to post a newer figure or retract it.
+
+### 25 `NoReportForProof`
+
+- **Raised by:** `set_report_proof`.
+- **Cause:** The reporter has no stored report at their current tier.
+- **Remedy:** Post a report first, or use `post_reserve_with_proof`.
 
 ### 26 `InvalidHash`
 
@@ -549,32 +582,6 @@ users meet most.
 - **Raised by:** the vault constructor.
 - **Cause:** `large_withdrawal_threshold` is negative.
 - **Remedy:** Configure a non-negative amount in the asset's smallest unit.
-
-### 5 `NoBond`
-
-- **Raised by:** `withdraw_bond(reporter)` and `forfeit_bond(reporter)`.
-- **Cause:** The reporter has no locked coverage bond in the vault.
-- **Remedy:** Check `bond_of(reporter)` first; only a reporter with a positive
-  bond can withdraw it or have it forfeited.
-
-### 6 `ReporterNotDark`
-
-- **Raised by:** `forfeit_bond(reporter)`.
-- **Cause:** The reporter is still active: their latest reserve report for the
-  vault asset is within `max_age` seconds, or a never-posted reporter is still
-  inside the grace window measured from when the bond was locked. The check is
-  also false while the coverage ledger is paused.
-- **Remedy:** Wait until `is_reporter_dark(reporter)` is true, then call
-  `forfeit_bond` again. The bond is not changed by a refused call.
-
-### 7 `ReporterDark`
-
-- **Raised by:** `withdraw_bond(reporter)`.
-- **Cause:** The reporter has gone dark, so the bond must stay locked for a
-  possible forfeiture instead of being returned.
-- **Remedy:** The bond can no longer be withdrawn by the reporter; once
-  `is_reporter_dark` is true anyone may call `forfeit_bond` to send it to the
-  vault's approver.
 
 ### 9 `ReserveAssetNotApproved`
 

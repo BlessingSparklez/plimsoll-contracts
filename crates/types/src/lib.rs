@@ -43,6 +43,10 @@ pub const MIN_PLAUSIBLE_BPS: u32 = 1;
 /// says more about the reporter than the reserves.
 pub const MAX_PLAUSIBLE_BPS: u32 = 1_000_000;
 
+/// Default cap on how many distinct reporters one asset may hold, set at the
+/// registry and enforced by the coverage ledger.
+pub const DEFAULT_MAX_REPORTERS_PER_ASSET: u32 = 20;
+
 /// What a registered address is allowed to say.
 #[contracttype]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -355,6 +359,7 @@ pub fn coverage_bps(reserves: i128, supply: i128) -> u32 {
 pub trait RegistryInterface {
     fn role_of(env: Env, reporter: Address) -> Option<Role>;
     fn has_minimum_stake(env: Env, reporter: Address) -> bool;
+    fn max_reporters(env: Env) -> u32;
 }
 
 /// The subset of a SEP-41 token that coverage-ledger calls when an asset opts
@@ -379,8 +384,6 @@ pub trait CoverageHookInterface {
 pub trait CoverageLedgerInterface {
     fn coverage(env: Env, sac: Address, min_tier: Tier) -> Option<Coverage>;
     fn is_covered(env: Env, sac: Address, min_bps: u32, max_age: u64, min_tier: Tier) -> bool;
-    fn is_paused(env: Env) -> bool;
-    fn reporter_last_post(env: Env, reporter: Address, asset: Address) -> Option<u64>;
     fn coverage_status(
         env: Env,
         sac: Address,

@@ -17,7 +17,7 @@
 //! ```
 extern crate std;
 
-use coverage_ledger::{CoverageLedger, CoverageLedgerClient};
+use coverage_ledger::{CoverageLedger, CoverageLedgerClient, CHALLENGE_WINDOW_SECS};
 use covered_vault::{CoveredVault, CoveredVaultClient};
 use plimsoll_types::{AggregationStrategy, Role, Tier};
 use reporter_registry::{ReporterRegistry, ReporterRegistryClient};
@@ -335,27 +335,17 @@ fn coverage_ledger_event_schema_matches_the_snapshot() {
     );
     events.extend(take(&f.env, &f.ledger_id));
 
-    f.env.ledger().set_timestamp(T0 + 60);
-    f.ledger.post_reserve_delta(
-        &f.issuer,
+    f.ledger
+        .set_report_proof(&f.auditor, &f.sac, &BytesN::from_array(&f.env, &[5; 32]));
+    events.extend(take(&f.env, &f.ledger_id));
+
+    f.env.ledger().set_timestamp(T0 + CHALLENGE_WINDOW_SECS + 1);
+    f.ledger.challenge_report(
+        &Address::generate(&f.env),
         &f.sac,
-        &(10 * UNIT),
-        &(T0 + 60),
-        &BytesN::from_array(&f.env, &[5; 32]),
-        &soroban_sdk::String::from_str(&f.env, "https://issuer.example/reserves.pdf"),
+        &Tier::AuditorSigned,
+        &f.auditor,
     );
-    events.extend(take(&f.env, &f.ledger_id));
-
-    f.ledger.set_supply_feed(
-        &f.sac,
-        &soroban_sdk::String::from_str(&f.env, "horizon:USD:GABC"),
-    );
-    events.extend(take(&f.env, &f.ledger_id));
-
-    f.ledger.clear_supply_feed(&f.sac);
-    events.extend(take(&f.env, &f.ledger_id));
-
-    f.ledger.set_report_rate_limit(&60);
     events.extend(take(&f.env, &f.ledger_id));
 
     // The registry address stands in as the token: enabling does not call it,
@@ -408,8 +398,8 @@ fn coverage_ledger_event_schema_matches_the_snapshot() {
         "asset_listed",
         "supply_posted",
         "reserve_posted",
-        "reserve_retracted",
-        "asset_delisted",
+        "report_proof_attached",
+        "report_challenged",
         "native_supply_enabled",
         "paused",
         "unpaused",
@@ -453,7 +443,6 @@ fn covered_vault_event_schema_matches_the_snapshot() {
         &soroban_sdk::String::from_str(&f.env, "https://issuer.example/reserves.pdf"),
     );
 
-    let approver = Address::generate(&f.env);
     let vault_id = f.env.register(
         CoveredVault,
         (
@@ -462,7 +451,7 @@ fn covered_vault_event_schema_matches_the_snapshot() {
             10_000u32,
             DAY,
             Tier::IssuerSigned,
-            approver,
+            Address::generate(&f.env),
             50 * UNIT,
         ),
     );
@@ -494,17 +483,9 @@ fn covered_vault_event_schema_matches_the_snapshot() {
     vault.withdraw(&user, &(10 * UNIT));
     events.extend(take(&f.env, &vault_id));
 
-    vault.lock_bond(&user, &(10 * UNIT));
+    vault.set_alert_threshold(&10_001);
     events.extend(take(&f.env, &vault_id));
-
-    vault.withdraw_bond(&user);
-    events.extend(take(&f.env, &vault_id));
-
-    vault.lock_bond(&user, &(10 * UNIT));
-    events.extend(take(&f.env, &vault_id));
-
-    f.env.ledger().set_timestamp(T0 + DAY + 1);
-    vault.forfeit_bond(&user);
+    vault.deposit(&user, &(10 * UNIT));
     events.extend(take(&f.env, &vault_id));
 
     let names: std::vec::Vec<&str> = events.iter().map(|event| event.name.as_str()).collect();
@@ -519,9 +500,8 @@ fn covered_vault_event_schema_matches_the_snapshot() {
         "reserve_snapshot_recorded",
         "withdrawal_queued",
         "withdrawn",
-        "bond_locked",
-        "bond_withdrawn",
-        "bond_forfeited",
+        "alert_threshold_updated",
+        "coverage_alert",
     ] {
         assert!(
             names.contains(&expected),

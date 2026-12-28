@@ -44,18 +44,6 @@ Testnet: PUSD was listed in
 with `code = "PUSD"` and
 `issuer = GBIE3ANCRVCBWETUZXWYKRMP27LQVJHX757XXAQUT3LYHVTNFPPPXEY4`.
 
-### `asset_delisted`
-
-| | Name | Type |
-| --- | --- | --- |
-| topic 0 | `asset_delisted` | `Symbol` |
-| topic 1 | `sac` | `Address` (contract) |
-
-No data map. Raised by `delist_asset` for one asset, and once per asset by
-`batch_delist`. Every reporter whose figure still counted must have retracted
-with `retract_reserve` first; the asset can be listed again later with
-`list_asset`.
-
 ### `supply_posted`
 
 | | Name | Type |
@@ -138,6 +126,33 @@ Raised after the reporter's latest report at the resolved tier is removed.
 The reporter must be the one who posted that report. Events retain the
 retracted report's identity and effective date for off-chain history; the next
 qualifying report, if any, becomes eligible for coverage.
+
+### `report_proof_attached`
+
+| | Name | Type |
+| --- | --- | --- |
+| topic 0 | `report_proof_attached` | `Symbol` |
+| topic 1 | `sac` | `Address` (contract) |
+| topic 2 | `tier` | `Tier` (`u32`) |
+| data | `reporter` | `Address` (account) |
+| data | `proof_hash` | `BytesN<32>` |
+
+Raised by `post_reserve_with_proof` or `set_report_proof` after the Merkle root
+of reserve evidence is stored for that reporter's report.
+
+### `report_challenged`
+
+| | Name | Type |
+| --- | --- | --- |
+| topic 0 | `report_challenged` | `Symbol` |
+| topic 1 | `sac` | `Address` (contract) |
+| topic 2 | `tier` | `Tier` (`u32`) |
+| data | `reporter` | `Address` (account) |
+| data | `challenger` | `Address` (account) |
+| data | `challenged_at` | `u64` |
+
+Raised by a third party's `challenge_report` against a stale report. The report
+stops counting until its reporter posts a newer figure or retracts it.
 
 ### `admin_transferred`
 
@@ -284,6 +299,16 @@ No data map. Raised by `cancel_upgrade`, which clears the pending proposal.
 ## reporter-registry
 
 `CCZCBR7MGSW5LGIEUQR5TU5Z7JQWBDEESB3RGPTRPMCBUMOISRPY7GOB` on testnet.
+
+### `max_reporters_set`
+
+| | Name | Type |
+| --- | --- | --- |
+| topic 0 | `max_reporters_set` | `Symbol` |
+| data | `max` | `u32` |
+
+Raised by the admin's `set_max_reporters`, which changes the per-asset reporter
+cap enforced by the coverage ledger.
 
 ### `reporter_set`
 
@@ -590,33 +615,28 @@ transaction back, and a rolled-back transaction keeps no events, so this is
 the only vault event a keeper can learn a drop from. No testnet example: no
 deposit has been made while coverage was failing.
 
-### `fee_set`
+### `alert_threshold_updated`
 
 | | Name | Type |
 | --- | --- | --- |
-| topic 0 | `fee_set` | `Symbol` |
-| topic 1 | `recipient` | `Address` |
-| data | `fee_bps` | `u32` |
+| topic 0 | `alert_threshold_updated` | `Symbol` |
+| data | `old_threshold_bps` | `u32` |
+| data | `new_threshold_bps` | `u32` |
 
-Raised by the admin-only `set_fee` when the coverage fee changes. `fee_bps` is
-at most `1_000` (10%). A rate of `0` means the vault takes no fee. No testnet
-example yet.
+Raised by `set_alert_threshold` after the vault's approver changes the alert
+threshold. Zero disables alerts.
 
-### `fee_charged`
+### `coverage_alert`
 
 | | Name | Type |
 | --- | --- | --- |
-| topic 0 | `fee_charged` | `Symbol` |
-| topic 1 | `from` | `Address` (depositor) |
-| topic 2 | `recipient` | `Address` |
-| data | `fee` | `i128` |
-| data | `net` | `i128` |
+| topic 0 | `coverage_alert` | `Symbol` |
+| topic 1 | `asset` | `Address` (contract) |
+| data | `bps` | `u32` |
+| data | `threshold_bps` | `u32` |
 
-Raised by `deposit` when the fee is positive, after `deposited`. `fee` is the
-part of the deposit sent to `recipient`; `net` is the part credited to the
-depositor's vault balance, so `fee + net` equals the `amount` on the
-`deposited` event for the same transaction. No event is raised when the fee
-rounds down to zero. No testnet example yet.
+Raised by a successful `deposit` when the alert threshold is non-zero and the
+current coverage ratio is below it. `bps` is `0` when the ledger has no figure.
 
 ### `withdrawn`
 
@@ -628,42 +648,6 @@ rounds down to zero. No testnet example yet.
 
 Withdrawal is not gated on coverage. Amounts above the configured threshold
 also require the vault's secondary approver. No testnet example yet.
-
-### `bond_locked`
-
-| | Name | Type |
-| --- | --- | --- |
-| topic 0 | `bond_locked` | `Symbol` |
-| topic 1 | `reporter` | `Address` (account) |
-| data | `amount` | `i128` |
-| data | `bond_after` | `i128` |
-
-Raised by `lock_bond` after the reporter's tokens move into the vault.
-`bond_after` is the reporter's total locked bond after the top-up.
-
-### `bond_withdrawn`
-
-| | Name | Type |
-| --- | --- | --- |
-| topic 0 | `bond_withdrawn` | `Symbol` |
-| topic 1 | `reporter` | `Address` (account) |
-| data | `amount` | `i128` |
-
-Raised by `withdraw_bond` after the whole bond is returned to an active
-reporter. A dark reporter cannot withdraw; the call fails with `ReporterDark`
-and keeps the bond locked.
-
-### `bond_forfeited`
-
-| | Name | Type |
-| --- | --- | --- |
-| topic 0 | `bond_forfeited` | `Symbol` |
-| topic 1 | `reporter` | `Address` (account) |
-| data | `amount` | `i128` |
-| data | `recipient` | `Address` (account) |
-
-Raised by `forfeit_bond` after a dark reporter's bond is transferred to the
-vault's `approver`. The call is permissionless once the reporter is dark.
 
 ### `reserve_approval_changed`
 
